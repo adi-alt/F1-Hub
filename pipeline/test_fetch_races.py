@@ -12,7 +12,7 @@ import datetime
 import pandas as pd
 
 import fetch_races
-from fetch_races import has_official_classification, next_relevant_round, points_for, seasons_to_check
+from fetch_races import event_race_date, has_official_classification, next_relevant_round, points_for, seasons_to_check
 from openf1_fallback import _as_date, _pick_race_session
 
 
@@ -331,3 +331,15 @@ try:
 finally:
     _fr.jolpica.fetch_results, _fr.jolpica.fetch_sprint = _saved
 print("amended classifications: all checks passed")
+
+# --- event_race_date: Saturday-night UTC boundary (Las Vegas) vs EventDate fallback -----------
+vegas_event = pd.Series(
+    {
+        "EventDate": pd.Timestamp("2026-11-21"),
+        "Session5": "Race",
+        "Session5DateUtc": pd.Timestamp("2026-11-22 04:00:00"),
+    }
+)
+assert event_race_date(vegas_event) == datetime.date(2026, 11, 22)
+assert event_race_date({"EventDate": pd.Timestamp("2026-09-26")}) == datetime.date(2026, 9, 26)
+print("event_race_date: all checks passed")

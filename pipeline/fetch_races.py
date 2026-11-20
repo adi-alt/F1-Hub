@@ -465,6 +465,22 @@ def official_sprint_rows(official: list[dict], roster: dict[str, dict]) -> list[
     ]
 
 
+def event_race_date(calendar_event) -> date:
+    """The UTC date of this weekend's Race session — the same Session{i}DateUtc source
+    sync_calendar.py uses for `calendar.race_date`, and the UTC date Jolpica and OpenF1 use on
+    Saturday-night races that cross midnight UTC (Las Vegas: 20:00 PST Saturday = 04:00 UTC
+    Sunday, where FastF1's local `EventDate` is Saturday while `Session5DateUtc`,
+    `calendar.race_date`, Jolpica and OpenF1 are all Sunday). Falls back to `EventDate` when
+    per-session UTC timestamps are absent."""
+    for i in range(1, 6):
+        if calendar_event.get(f"Session{i}") == "Race":
+            dt = calendar_event.get(f"Session{i}DateUtc")
+            if dt is not None and not pd.isna(dt):
+                return dt.date() if hasattr(dt, "date") else date.fromisoformat(str(dt)[:10])
+    ed = calendar_event["EventDate"]
+    return ed.date() if hasattr(ed, "date") else date.fromisoformat(str(ed)[:10])
+
+
 def sprint_for_round(year: int, round_num: int, calendar_event, roster: dict[str, dict]) -> tuple[list[dict] | None, str | None]:
     """(rows, source) for this weekend's sprint (audit R-17 - the standings used to leave sprints
     out). FastF1 where it works (a local run); else Jolpica's official classification once it is
@@ -475,11 +491,12 @@ def sprint_for_round(year: int, round_num: int, calendar_event, roster: dict[str
     rows = fetch_sprint(year, round_num)
     if rows:
         return rows, "official"
-    official = jolpica.fetch_sprint(year, round_num, calendar_event["EventDate"])
+    race_date = event_race_date(calendar_event)
+    official = jolpica.fetch_sprint(year, round_num, race_date)
     if official:
         print(f"    sprint: official classification from Jolpica ({len(official)} cars)")
         return official_sprint_rows(official, roster), "official"
-    rows = fetch_sprint_openf1(year, round_num, str(calendar_event["Country"]), calendar_event["EventDate"])
+    rows = fetch_sprint_openf1(year, round_num, str(calendar_event["Country"]), race_date)
     if not rows:
         return None, None
     for r in rows:
@@ -542,7 +559,7 @@ def practice_for_round(year: int, round_num: int, calendar_event) -> dict:
             practice[label] = {"bestLaps": result["bestLaps"], "weather": result["weather"]}
     missing = [label for label in PRACTICE_LABELS if label not in practice]
     if missing:
-        found = fetch_practice_openf1(year, round_num, str(calendar_event["Country"]), calendar_event["EventDate"], missing)
+        found = fetch_practice_openf1(year, round_num, str(calendar_event["Country"]), event_race_date(calendar_event), missing)
         for label, result in found.items():
             practice[label] = {"bestLaps": result["bestLaps"], "weather": result["weather"]}
     return practice
@@ -552,7 +569,8 @@ def qualifying_without_fastf1(year: int, round_num: int, calendar_event, roster:
     """Qualifying when FastF1 has none (always the case on GitHub's runners - see jolpica.py):
     Jolpica's official session first, else OpenF1's, available right after the session. Same shape
     as fetch_qualifying()."""
-    rows = jolpica.fetch_qualifying(year, round_num, calendar_event["EventDate"])
+    race_date = event_race_date(calendar_event)
+    rows = jolpica.fetch_qualifying(year, round_num, race_date)
     if rows:
         pole = min((r["bestSec"] for r in rows if r["bestSec"] is not None), default=None)
         grid = [
@@ -572,7 +590,7 @@ def qualifying_without_fastf1(year: int, round_num: int, calendar_event, roster:
         ]
         print(f"    quali: official from Jolpica, {len(grid)} cars")
         return {"session": "Q", "grid": grid, "poleTimeSec": round(pole, 3) if pole is not None else None}
-    quali = fetch_qualifying_openf1(year, round_num, str(calendar_event["Country"]), calendar_event["EventDate"])
+    quali = fetch_qualifying_openf1(year, round_num, str(calendar_event["Country"]), race_date)
     if quali:
         for g in quali["grid"]:
             g["driverName"] = roster.get(g["driver"], {}).get("name") or g["driverName"]
@@ -673,6 +691,7 @@ def build_and_push(cur, year: int, round_num: int, known_driver_codes: set[str])
     # also means the doc id (which needs the event name) doesn't depend on the race having run.
     calendar_event = fastf1.get_event(year, round_num)
     event_name = str(calendar_event["EventName"])
+    race_date = event_race_date(calendar_event)
     race_id = resolve_round_race_id(cur, year, round_num, event_name)
     print(f"  {race_id}:")
     # Checked by id, after the id is resolved, not by (year, round): after a renumbering the round
@@ -709,7 +728,7 @@ def build_and_push(cur, year: int, round_num: int, known_driver_codes: set[str])
             year,
             round_num,
             str(calendar_event["Country"]),
-            calendar_event["EventDate"],
+            race_date,
             qualifying["grid"] if qualifying else [],
         )
         if race:
@@ -722,7 +741,7 @@ def build_and_push(cur, year: int, round_num: int, known_driver_codes: set[str])
     # Jolpica directly as soon as it is published, on top of OpenF1's analytics when there are any.
     # Before this, a round never became official automatically (see jolpica.py).
     if not already_official and (race is None or results_source == "openf1_preliminary"):
-        official = jolpica.fetch_results(year, round_num, calendar_event["EventDate"])
+        official = jolpica.fetch_results(year, round_num, race_date)
         if official:
             print(f"    race: official classification from Jolpica ({len(official)} cars)" + (", analytics from OpenF1" if race else ", no analytics source this run"))
             race = with_official_classification(race, official, roster)
@@ -752,9 +771,9 @@ def build_and_push(cur, year: int, round_num: int, known_driver_codes: set[str])
                 continue
             # One non-official row is enough to keep looking for the official classification.
             stored_sources[session] = source if stored_sources.get(session, source) == source else "openf1"
-        stage_sessions = stages_for_round(year, round_num, str(calendar_event["Country"]), calendar_event["EventDate"], is_sprint_weekend(calendar_event), stored_sources)
+        stage_sessions = stages_for_round(year, round_num, str(calendar_event["Country"]), race_date, is_sprint_weekend(calendar_event), stored_sources)
     # Lap-by-lap car position: OpenF1 has none, Jolpica does (once it has published the laps).
-    race = with_jolpica_lap_positions(race, year, round_num, calendar_event["EventDate"])
+    race = with_jolpica_lap_positions(race, year, round_num, race_date)
 
     # Checked only after every source has been tried: FastF1 has nothing at all on GitHub's runners,
     # so returning before the fallbacks (as this used to) meant the OpenF1/Jolpica paths were reached
@@ -813,7 +832,7 @@ def build_and_push(cur, year: int, round_num: int, known_driver_codes: set[str])
         # races row can never be written with a location known to be wrong upstream.
         "circuit": corrected_location(year, event_name, str(calendar_event["Location"])),
         "country": venue_country(year, event_name, str(calendar_event["Country"])),
-        "race_date": calendar_event["EventDate"].strftime("%Y-%m-%d"),
+        "race_date": race_date.strftime("%Y-%m-%d"),
         "status": "completed" if (race or keep_old_race) else ("upcoming" if qualifying else "scheduled"),
         "practice": json.dumps(merged_practice) if merged_practice else None,
         "results_source": results_source,
