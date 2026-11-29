@@ -35,7 +35,10 @@ from weather_forecast import fetch_weather_forecast
 
 CACHE_DIR = Path(__file__).resolve().parent / "f1_cache"
 CACHE_DIR.mkdir(exist_ok=True)
-fastf1.Cache.enable_cache(str(CACHE_DIR))
+if hasattr(fastf1.Cache, "configure"):
+    fastf1.Cache.configure(cache_dir=str(CACHE_DIR))
+else:
+    fastf1.Cache.enable_cache(str(CACHE_DIR))
 
 # Statuses the pipeline never writes on its own, so a row carrying one was set deliberately (by a
 # person, or by an earlier sync retiring an event that has since disappeared upstream). A later sync
