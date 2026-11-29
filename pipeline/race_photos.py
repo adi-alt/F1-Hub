@@ -57,6 +57,12 @@ LOOKAHEAD_DAYS = 2             # a Saturday-night run already scans this weekend
 # "all rights reserved", unknown - is rejected. The database enforces the same rule (CHECK constraint).
 LICENCE_EXACT = {"cc0": "CC0", "cc0 1.0": "CC0", "public domain": "Public domain", "pd": "Public domain"}
 LICENCE_CC = re.compile(r"^cc[ -]by(-sa)?[ -]([0-9]\.[0-9])$", re.I)
+# Commons PD templates ({{PD-USGov-Military-Air Force}}, {{PD-self}}, ...) leave LicenseUrl empty because
+# public domain is not a CC licence deed; CC0 templates occasionally omit it too.
+DEFAULT_LICENCE_URLS = {
+    "Public domain": "https://creativecommons.org/publicdomain/mark/1.0/",
+    "CC0": "https://creativecommons.org/publicdomain/zero/1.0/",
+}
 
 CAR = re.compile(
     r"^File:(Mercedes|McLaren|Ferrari|Scuderia Ferrari|Red Bull|RB|Racing Bulls|Haas|Alpine|Williams|Aston Martin|"
@@ -226,6 +232,22 @@ def normalise_licence(short_name: str) -> str | None:
     return f"CC BY{(m.group(1) or '').upper()} {m.group(2)}" if m else None
 
 
+def resolve_licence_url(licence: str | None, raw_url: str) -> str:
+    url = strip_html(raw_url)
+    if url.startswith("//"):
+        url = "https:" + url
+    return url or (DEFAULT_LICENCE_URLS.get(licence, "") if licence else "")
+
+
+def blocking_restrictions(raw: str) -> str:
+    """Non-empty when Commons flags a copyright/trademark/insignia restriction. `personality`
+    ({{Personality rights}}) is Commons' standard informational notice on photos of identifiable
+    people (drivers, podiums, paddock), not a licence restriction — treating it as blocking
+    rejected all 666 CC BY-SA 4.0 photos of the 2026 Dutch Grand Prix."""
+    tokens = [t for t in re.split(r"[,;\s]+", strip_html(raw)) if t and t.lower() != "personality"]
+    return " ".join(tokens)
+
+
 def thumb_url(original: str, width: int) -> str:
     """upload.wikimedia.org/wikipedia/commons/a/ab/Name.jpg -> .../commons/thumb/a/ab/Name.jpg/<w>px-Name.jpg"""
     original = original.split("?")[0]
@@ -251,16 +273,15 @@ def evaluate(page: dict, race: Race, found_in: set[str]) -> tuple[Candidate | No
     licence = normalise_licence(value("LicenseShortName"))
     if not licence:
         return None, f"licence not allowed ({strip_html(value('LicenseShortName')) or 'missing'})"
-    licence_url = strip_html(value("LicenseUrl"))
-    if licence_url.startswith("//"):
-        licence_url = "https:" + licence_url
+    licence_url = resolve_licence_url(licence, value("LicenseUrl"))
     if not re.match(r"^https?://", licence_url):
         return None, "no licence URL"
     photographer = strip_html(value("Artist"))
     if not photographer:
         return None, "no photographer for the credit"
-    if value("Restrictions").strip():
-        return None, f"restricted ({strip_html(value('Restrictions'))[:40]})"
+    restrictions = blocking_restrictions(value("Restrictions"))
+    if restrictions:
+        return None, f"restricted ({restrictions[:40]})"
     if info.get("mime") != "image/jpeg":
         return None, f"not a photo ({info.get('mime')})"
     if NON_F1.search(title):
@@ -421,14 +442,13 @@ def recheck(cur, wm: Wikimedia) -> dict[str, int]:
             meta = info[0].get("extmetadata", {})
             value = lambda k: (meta.get(k) or {}).get("value", "")
             licence = normalise_licence(value("LicenseShortName"))
-            licence_url = strip_html(value("LicenseUrl"))
-            licence_url = "https:" + licence_url if licence_url.startswith("//") else licence_url
+            licence_url = resolve_licence_url(licence, value("LicenseUrl"))
             photographer = strip_html(value("Artist"))
             if not licence:
                 reason = f"licence no longer allowed ({strip_html(value('LicenseShortName')) or 'missing'})"
             elif not re.match(r"^https?://", licence_url) or not photographer:
                 reason = "attribution details missing"
-            elif value("Restrictions").strip():
+            elif blocking_restrictions(value("Restrictions")):
                 reason = "now restricted"
         if reason:
             print(f"  removing {title} from {race_id}: {reason}")
@@ -455,9 +475,17 @@ def races_to_scan(cur, race_id: str | None, today: date) -> list[Race]:
         # The id, or the race's title ("2026 Australian Grand Prix"), which is easier to type into a dispatch.
         cur.execute("select id, year, name, race_date from races where id = %s or year::text || ' ' || name = %s", (race_id, race_id))
     else:
+        # Recent/upcoming races inside the 5-week active window, plus any race from this season
+        # whose weekend has started/passed and still has zero candidates (backfills earlier rounds
+        # and keeps checking late-upload races past 35 days until Commons gets photos for them).
+        window_end = today + timedelta(days=LOOKAHEAD_DAYS)
         cur.execute(
-            "select id, year, name, race_date from races where race_date between %s and %s order by race_date",
-            (today - timedelta(days=SCAN_WINDOW_DAYS), today + timedelta(days=LOOKAHEAD_DAYS)),
+            "select r.id, r.year, r.name, r.race_date from races r "
+            "where r.race_date between %s and %s "
+            "   or (r.year = %s and r.race_date <= %s "
+            "       and not exists (select 1 from race_photo_candidates c where c.race_id = r.id)) "
+            "order by r.race_date",
+            (today - timedelta(days=SCAN_WINDOW_DAYS), window_end, today.year, window_end),
         )
     return [Race(id=r[0], year=r[1], name=r[2], race_date=r[3]) for r in cur.fetchall() if r[3]]
 

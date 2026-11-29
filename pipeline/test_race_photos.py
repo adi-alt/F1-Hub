@@ -63,9 +63,18 @@ cand, reason = rp.evaluate(page("File:Melbourne skyline (IMG 1).jpg"), RACE, {"s
 assert cand is None and reason.startswith("search hit"), reason
 cand, _ = rp.evaluate(page("File:Melbourne (IMG 1).jpg", description="Fans at the 2026 Australian Grand Prix"), RACE, {"search"})
 assert cand is not None
-# Protocol-relative licence URLs become https.
+# Protocol-relative licence URLs become https; Public domain / CC0 without LicenseUrl get standard deeds;
+# personality-rights notice alone does not reject a valid CC photo.
 cand, _ = rp.evaluate(page("File:g.jpg", licence_url="//creativecommons.org/licenses/by/4.0"), RACE, CAT)
 assert cand.license_url == "https://creativecommons.org/licenses/by/4.0"
+pd_cand, pd_why = rp.evaluate(page("File:usgp.jpg", licence="Public domain", licence_url=""), RACE, CAT)
+assert pd_cand and pd_why is None and pd_cand.license_url == "https://creativecommons.org/publicdomain/mark/1.0/"
+cc0_cand, cc0_why = rp.evaluate(page("File:spa.jpg", licence="CC0", licence_url=""), RACE, CAT)
+assert cc0_cand and cc0_why is None and cc0_cand.license_url == "https://creativecommons.org/publicdomain/zero/1.0/"
+pers_cand, pers_why = rp.evaluate(page("File:zandvoort.jpg", restrictions="personality"), RACE, CAT)
+assert pers_cand and pers_why is None, pers_why
+both_cand, both_why = rp.evaluate(page("File:bad.jpg", restrictions="personality, trademarked"), RACE, CAT)
+assert both_cand is None and both_why.startswith("restricted (trademarked)"), both_why
 
 # --- grouping: one podium burst is one group; different cars shot seconds apart are not -----------------
 def cand(title, cats=CAT, **kw):
@@ -166,5 +175,15 @@ assert counts == {"kept": 1, "updated": 0, "removed": 2}, counts
 deleted = [p for s, p in cur.sql if s.startswith("delete from race_photos")]
 assert deleted == [(2,), (3,)], deleted
 assert any(s.startswith("update race_photo_candidates set status = 'rejected'") and p == (12,) for s, p in cur.sql)
+
+# recheck also accepts Public domain without LicenseUrl and non-blocking personality notice
+recheck_rows = [(4, RACE.id, "File:pd.jpg", 14), (5, RACE.id, "File:pers.jpg", 15)]
+recheck_pages = [page("File:pd.jpg", licence="Public domain", licence_url=""), page("File:pers.jpg", restrictions="personality")]
+assert rp.recheck(Cur(recheck_rows), FakeWm(recheck_pages)) == {"kept": 2, "updated": 0, "removed": 0}
+
+# races_to_scan includes both the 5-week window and candidate-less races from the current season
+scan_cur = Cur([("2026_r01_australian-grand-prix", 2026, "Australian Grand Prix", date(2026, 3, 8))])
+found = rp.races_to_scan(scan_cur, None, date(2026, 11, 29))
+assert len(found) == 1 and "not exists (select 1 from race_photo_candidates" in scan_cur.sql[0][0], scan_cur.sql
 
 print("race photos: all checks passed")
