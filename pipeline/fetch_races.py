@@ -30,6 +30,11 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import fastf1
+
+try:
+    from fastf1.exceptions import DataNotLoadedError
+except ImportError:  # fastf1 < 3.8
+    from fastf1.core import DataNotLoadedError
 import numpy as np
 import pandas as pd
 import psycopg2
@@ -54,7 +59,10 @@ from race_identity import RaceIdentityConflict, corrected_location, resolve_race
 
 CACHE_DIR = Path(__file__).resolve().parent / "f1_cache"
 CACHE_DIR.mkdir(exist_ok=True)
-fastf1.Cache.enable_cache(str(CACHE_DIR))
+if hasattr(fastf1.Cache, "configure"):
+    fastf1.Cache.configure(cache_dir=str(CACHE_DIR))
+else:
+    fastf1.Cache.enable_cache(str(CACHE_DIR))
 
 
 def fetch_qualifying(year: int, round_num: int):
@@ -63,7 +71,7 @@ def fetch_qualifying(year: int, round_num: int):
         session = fastf1.get_session(year, round_num, "Q")
         session.load(laps=False, weather=False, telemetry=False)
         if session.results is None or session.results.empty:
-            raise fastf1.core.DataNotLoadedError("no results")
+            raise DataNotLoadedError("no results")
         results = session.results.sort_values("Position")
         pole_time = results["Q3"].fillna(results["Q2"]).fillna(results["Q1"]).min()
         best_laps = None
@@ -75,7 +83,7 @@ def fetch_qualifying(year: int, round_num: int):
             best_laps = session.laps.groupby("Driver")["LapTime"].min()
             pole_time = best_laps.min()
         if pd.isna(pole_time):
-            raise fastf1.core.DataNotLoadedError("no qualifying lap times")
+            raise DataNotLoadedError("no qualifying lap times")
 
         grid = []
         for row in results.itertuples():
@@ -194,12 +202,12 @@ def fetch_practice(year: int, round_num: int, label: str):
         session = fastf1.get_session(year, round_num, label)
         session.load(laps=True, weather=True, telemetry=False, messages=False)
         if session.laps is None or session.laps.empty:
-            raise fastf1.core.DataNotLoadedError("no laps")
+            raise DataNotLoadedError("no laps")
 
         best_by_driver = session.laps.groupby("Driver")["LapTime"].min()
         session_best = best_by_driver.min()
         if pd.isna(session_best):
-            raise fastf1.core.DataNotLoadedError("no valid lap times")
+            raise DataNotLoadedError("no valid lap times")
 
         # Fastest first, as openf1_fallback.parse_practice() also returns it: the season page shows
         # bestLaps[0] as the session's fastest, and groupby alone orders by driver code (every 2026
@@ -261,7 +269,7 @@ def fetch_race(year: int, round_num: int):
         session = fastf1.get_session(year, round_num, "R")
         session.load(laps=True, weather=True, telemetry=False, messages=True)
         if session.results is None or session.results.empty:
-            raise fastf1.core.DataNotLoadedError("no results")
+            raise DataNotLoadedError("no results")
 
         # Live timing alone is not a classification - see has_official_classification(). Returning
         # None (rather than raising) is the same "nothing official yet" signal build_and_push()

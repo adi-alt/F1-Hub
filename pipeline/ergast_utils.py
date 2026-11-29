@@ -12,8 +12,11 @@ import pandas as pd
 import psycopg2
 import psycopg2.extras
 import requests
-from fastf1.ergast.interface import ErgastInvalidRequestError
-from fastf1.req import RateLimitExceededError
+try:
+    from fastf1.exceptions import ErgastInvalidRequestError, RateLimitExceededError
+except ImportError:  # fastf1 < 3.8
+    from fastf1.ergast.interface import ErgastInvalidRequestError
+    from fastf1.req import RateLimitExceededError
 
 MAX_RETRIES = 5
 # fastf1's own client-side hard cap (see fastf1/req.py's _CallsPerIntervalLimitRaise: "any API:
