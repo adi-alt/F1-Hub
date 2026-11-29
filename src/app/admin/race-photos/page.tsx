@@ -56,7 +56,7 @@ export default async function RacePhotosAdminPage({ searchParams }: { searchPara
   const review = current ? await getReview(current.id) : null;
 
   const known = new Set(races.map((r) => r.id));
-  const waiting = seasonRaces.filter((r) => !known.has(r.id) && r.raceDate && inScanWindow(r.raceDate, now));
+  const waiting = seasonRaces.filter((r) => !known.has(r.id) && r.raceDate && (inScanWindow(r.raceDate, now) || r.status === "completed"));
   const pending = races.reduce((n, r) => n + r.pending, 0);
   const approved = races.reduce((n, r) => n + r.approved, 0);
   const next = nextPhotoScan(now);

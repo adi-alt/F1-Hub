@@ -26,8 +26,19 @@ const sessions = (quali: string, race: string) => JSON.stringify([
   { label: "Race", date: race },
 ]);
 
-async function raceRow(t: TestDb, id: string, year: number, round: number, status = "upcoming", resultsSource = "official") {
-  await t.owner(`insert into races (id, year, round, name, circuit, status, results_source) values ($1, $2, $3, $1, 'X', $4, $5)`, [id, year, round, status, resultsSource]);
+async function raceRow(
+  t: TestDb,
+  id: string,
+  year: number,
+  round: number,
+  status = "upcoming",
+  resultsSource = "official",
+  poleTimeSec: number | null = status === "completed" && resultsSource === "official" ? 80.5 : null,
+) {
+  await t.owner(
+    `insert into races (id, year, round, name, circuit, status, results_source, pole_time_sec) values ($1, $2, $3, $1, 'X', $4, $5, $6)`,
+    [id, year, round, status, resultsSource, poleTimeSec],
+  );
 }
 async function calRow(t: TestDb, id: string, year: number, round: number, status: string | null = "upcoming", s: string | null = sessions("2026-10-10T15:00:00", "2026-10-11T15:00:00")) {
   await t.owner(`insert into calendar (id, year, round, name, status, sessions) values ($1, $2, $3, $1, $4, $5::jsonb)`, [id, year, round, status, s]);
@@ -79,6 +90,14 @@ describe("fetch gate candidates (next_round_candidates.sql)", () => {
   test("returns sessions and race_date for the Python gate", async () => {
     const [r] = await t.owner<{ sessions: unknown[]; race_date: string | null }>(`select * from (${CANDIDATES_SQL}) c where round = 16`, [2026]);
     assert.equal((r.sessions as { label: string }[]).map((s) => s.label).join(","), "Practice 1,Qualifying,Race");
+  });
+
+  test("a completed official race missing pole_time_sec remains a candidate so timeless qualifying self-heals", async () => {
+    await raceRow(t, "2028_r01_australian-grand-prix", 2028, 1, "completed", "official", null);
+    await calRow(t, "2028_r01_australian-grand-prix", 2028, 1, "completed");
+    await raceRow(t, "2028_r02_chinese-grand-prix", 2028, 2, "completed", "official", 91.2);
+    await calRow(t, "2028_r02_chinese-grand-prix", 2028, 2, "completed");
+    assert.deepEqual(await candidates(t, 2028), ["1:calendar"]);
   });
 });
 

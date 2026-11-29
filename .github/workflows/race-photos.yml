@@ -90,6 +90,7 @@ jobs:
       SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
       # Busts the race-photos cache when the re-check removed or updated a photo.
       CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://www.apexf1hub.com' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
