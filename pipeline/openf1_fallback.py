@@ -124,20 +124,29 @@ def _fetch_stints(session_key: int) -> list[dict]:
     return _get("stints", session_key=session_key)
 
 
+def _normalise_compound(raw) -> str:
+    """OpenF1 occasionally leaves `compound` null on an opening stint (2026 round 23 Abu Dhabi: 15
+    cars had compound=null on stint 1, crashing the NOT NULL `tire_stints.compound` upsert). Matches
+    FastF1's own `'UNKNOWN'` token so stint order and lap counts stay intact in the timeline."""
+    val = str(raw or "").strip().upper()
+    return val if val and val not in ("NONE", "NAN") else "UNKNOWN"
+
+
 def _stints_to_tire_stints(stints_raw: list[dict], driver_code_by_number: dict[int, str]) -> list[dict]:
     """Matches fetch_race()'s tireStints shape - same (driver, stintNumber, compound, lapCount)
     fields, real data from OpenF1's own dedicated endpoint rather than derived from lap groupby."""
     stints = []
     for r in stints_raw:
-        code = driver_code_by_number.get(r["driver_number"])
-        if code is None:
+        code = driver_code_by_number.get(r.get("driver_number"))
+        stint_num, lap_start, lap_end = r.get("stint_number"), r.get("lap_start"), r.get("lap_end")
+        if code is None or stint_num is None or lap_start is None or lap_end is None or lap_end < lap_start:
             continue
         stints.append(
             {
                 "driver": code,
-                "stintNumber": r["stint_number"],
-                "compound": r["compound"],
-                "lapCount": r["lap_end"] - r["lap_start"] + 1,
+                "stintNumber": stint_num,
+                "compound": _normalise_compound(r.get("compound")),
+                "lapCount": lap_end - lap_start + 1,
             }
         )
     return stints
@@ -185,18 +194,20 @@ def _fetch_tire_compound_pace(
 
     groups: dict[tuple[str, str], list[tuple[int, float]]] = {}
     for stint in stints_raw:
-        code = driver_code_by_number.get(stint["driver_number"])
-        if code is None:
+        code = driver_code_by_number.get(stint.get("driver_number"))
+        compound = _normalise_compound(stint.get("compound"))
+        lap_start, lap_end = stint.get("lap_start"), stint.get("lap_end")
+        if code is None or compound == "UNKNOWN" or lap_start is None or lap_end is None or lap_end < lap_start:
             continue
         laps_by_number = {lap["lap_number"]: lap for lap in laps_by_driver.get(code, [])}
-        for lap_number in range(stint["lap_start"], stint["lap_end"] + 1):
+        for lap_number in range(lap_start, lap_end + 1):
             lap = laps_by_number.get(lap_number)
             if lap is None or lap.get("is_pit_out_lap") or not lap.get("lap_duration"):
                 continue
             if lap["lap_duration"] > max_valid_duration:
                 continue
-            tyre_life = (stint.get("tyre_age_at_start") or 0) + (lap_number - stint["lap_start"])
-            groups.setdefault((code, stint["compound"]), []).append((tyre_life, lap["lap_duration"]))
+            tyre_life = (stint.get("tyre_age_at_start") or 0) + (lap_number - lap_start)
+            groups.setdefault((code, compound), []).append((tyre_life, lap["lap_duration"]))
 
     compound_pace = []
     for (code, compound), points in groups.items():

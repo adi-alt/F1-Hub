@@ -382,10 +382,15 @@ dns_results = [
 ] + [{"driver_number": 77, "position": None, "points": 0, "gap_to_leader": None, "dnf": False, "dns": True, "dsq": False, "number_of_laps": 0}]
 dns_stints = [
     {"driver_number": 1, "stint_number": 1, "lap_start": 1, "lap_end": 10, "compound": "MEDIUM", "tyre_age_at_start": 0},
+    {"driver_number": 2, "stint_number": 1, "lap_start": 1, "lap_end": 14, "compound": None, "tyre_age_at_start": None},
+    {"driver_number": 2, "stint_number": 2, "lap_start": None, "lap_end": 20, "compound": "HARD", "tyre_age_at_start": 0},
     {"driver_number": 77, "stint_number": 1, "lap_start": 1, "lap_end": 1, "compound": "INTERMEDIATE", "tyre_age_at_start": 0},
 ]
 dns_laps = [
     {"driver_number": 1, "lap_number": lap, "lap_duration": 75.0 + lap * 0.1, "is_pit_out_lap": False}
+    for lap in range(1, 6)
+] + [
+    {"driver_number": 2, "lap_number": lap, "lap_duration": 75.5 + lap * 0.1, "is_pit_out_lap": False}
     for lap in range(1, 6)
 ] + [
     {"driver_number": 77, "lap_number": lap, "lap_duration": 76.0 + lap * 0.1, "is_pit_out_lap": False}
@@ -419,6 +424,8 @@ try:
     classified = {r["driver"] for r in race_of1["results"]}
     assert "BOT" not in classified and len(classified) == 21
     assert {t["driver"] for t in race_of1["tireStints"]} <= classified
+    assert next(t for t in race_of1["tireStints"] if t["driver"] == "D02") == {"driver": "D02", "stintNumber": 1, "compound": "UNKNOWN", "lapCount": 14}
+    assert all(t["compound"] and t["compound"] != "UNKNOWN" for t in race_of1["tireCompoundPace"])
     assert {t["driver"] for t in race_of1["tireCompoundPace"]} <= classified
     assert {t["driver"] for t in race_of1["trafficStats"]} <= classified
     assert {t["driver"] for t in race_of1["lapTimings"]} <= classified
