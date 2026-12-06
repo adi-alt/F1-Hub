@@ -315,8 +315,17 @@ def fetch_race(year: int, round_num: int):
             "rainfall": bool((weather_df["Rainfall"] > 0).any()),
         }
 
+        laps_for_stints = session.laps[["Driver", "Stint", "Compound", "LapNumber"]].dropna(subset=["Driver", "Stint", "LapNumber"]).copy()
+        laps_for_stints["Compound"] = (
+            laps_for_stints["Compound"]
+            .fillna("UNKNOWN")
+            .astype(str)
+            .str.strip()
+            .str.upper()
+            .replace({"": "UNKNOWN", "NONE": "UNKNOWN", "NAN": "UNKNOWN"})
+        )
         stints_df = (
-            session.laps[["Driver", "Stint", "Compound", "LapNumber"]]
+            laps_for_stints
             .groupby(["Driver", "Stint", "Compound"])
             .count()
             .rename(columns={"LapNumber": "lapCount"})
@@ -384,7 +393,8 @@ def fetch_race(year: int, round_num: int):
         if not tyre_laps.empty:
             session_best_sec = float(tyre_laps["LapTimeSec"].min())
             for (driver, compound), group in tyre_laps.groupby(["Driver", "Compound"]):
-                if len(group) < 3:
+                compound_name = str(compound or "").strip().upper()
+                if not compound_name or compound_name in ("NONE", "NAN", "UNKNOWN") or len(group) < 3:
                     continue
                 degradation = None
                 if group["TyreLife"].nunique() >= 2:
