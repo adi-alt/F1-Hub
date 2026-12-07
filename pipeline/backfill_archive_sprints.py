@@ -22,7 +22,7 @@ from collections import defaultdict
 
 import jolpica
 from enrich_archive_entities import team_slug
-from ergast_utils import init_postgres, prune, transaction, upsert
+from ergast_utils import init_postgres, prune, transaction, trigger_revalidation, upsert
 
 PAGE = 100  # Jolpica's cap per response
 
@@ -65,7 +65,7 @@ def sprint_rows(archive_race_id: str, year: int, results: list[dict], team_ids: 
                 "constructor": constructor,
                 "team_id": slug if slug in team_ids else None,
                 "time": (r.get("Time") or {}).get("time"),
-                "driver_code": r["Driver"].get("code"),
+                "driver_code": jolpica.driver_code(r["Driver"]),
             }
         )
     return rows
@@ -123,6 +123,8 @@ def main() -> int:
         if diffs:
             mismatched_years.append(year)
     conn.close()
+    if not dry_run:
+        trigger_revalidation("archive")
     if mismatched_years:
         print(f"seasons still differing from the official table: {mismatched_years}")
         return 1

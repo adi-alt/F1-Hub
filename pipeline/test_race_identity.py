@@ -284,12 +284,13 @@ assert [p.split(":")[0] for p in completeness] == ["2026_r10_empty", "2026_r11_s
 print("audit_results_completeness: all checks passed")
 
 drift = audit_venue_drift(RowsCursor([
-    (2026, "spanish-grand-prix", "Madrid", "Barcelona"),  # real move, not yet marked reviewed: warned
+    (2027, "french-grand-prix", "Paul Ricard", "Magny-Cours"),  # real move, not yet marked reviewed: warned
+    (2026, "spanish-grand-prix", "Madrid", "Barcelona"),  # reviewed relocation to Madring: silent
     (2026, "bahrain-grand-prix", "Kuala Lumpur", "Sakhir"),  # reviewed relocation: silent
     (2026, "monaco-grand-prix", "Monte Carlo", "Monaco"),  # reviewed naming: silent
     (2026, "abu-dhabi-grand-prix", "Yas Marina", "Yas Island"),  # reviewed naming: silent
 ]))
-assert len(drift) == 1 and "Madrid" in drift[0], drift
+assert len(drift) == 1 and "Paul Ricard" in drift[0], drift
 # A reviewed event whose upstream value changes AGAIN is warned about again.
 again = audit_venue_drift(RowsCursor([(2026, "bahrain-grand-prix", "Somewhere Else", "Sakhir")]))
 assert len(again) == 1 and "Somewhere Else" in again[0], again

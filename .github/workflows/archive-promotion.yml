@@ -61,3 +61,4 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           # Each step busts the archive cache when it finishes.
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_BASE_URL: https://www.apexf1hub.com

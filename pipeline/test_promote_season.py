@@ -27,4 +27,11 @@ for missing in ({"rows": 20}, {"enriched": 10}, {"circuits": 0}, {"laps": 23}):
 # laps only matter from 1996: an older season with no lap data is complete without it
 assert plan_for_year(1990, 16, 16, {"rows": 16, "enriched": 16, "circuits": 16, "laps": 0})[0] == "skip"
 
+# missing sprint classifications on a modern sprint season triggers promotion until sprints are archived
+assert plan_for_year(2026, 23, 23, {"rows": 23, "enriched": 23, "circuits": 23, "laps": 23, "sprints": 0}, expected_sprints=6)[0] == "promote"
+assert plan_for_year(2026, 23, 23, {"rows": 23, "enriched": 23, "circuits": 23, "laps": 23, "sprints": 6}, expected_sprints=6)[0] == "skip"
+
+from promote_season import STEPS
+assert STEPS.index("enrich_archive_entities.py") < STEPS.index("backfill_archive_sprints.py")
+
 print("promote season: all checks passed")

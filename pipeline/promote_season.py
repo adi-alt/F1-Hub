@@ -23,36 +23,50 @@ from ergast_utils import init_postgres
 
 HERE = Path(__file__).resolve().parent
 LAPS_FROM_YEAR = 1996  # enrich_archive_laps: Ergast has lap timing from 1996
+SPRINT_FROM_YEAR = 2021  # backfill_archive_sprints: F1 sprints began in 2021
 
-# In this order: the base rows first, then what reads them. Entities is pure aggregation, so it goes last.
-STEPS = ["fetch_archive.py", "enrich_archive.py", "enrich_archive_circuits.py", "enrich_archive_laps.py", "enrich_archive_entities.py"]
+# In this order: the base rows first, then what reads them. Entities builds archive_teams (including new
+# constructors like Audi/Cadillac in 2026) before backfill_archive_sprints resolves sprint team_id FKs.
+STEPS = [
+    "fetch_archive.py",
+    "enrich_archive.py",
+    "enrich_archive_circuits.py",
+    "enrich_archive_laps.py",
+    "enrich_archive_entities.py",
+    "backfill_archive_sprints.py",
+]
 
 
-def plan_for_year(year: int, rounds: int, official: int, archive: dict) -> tuple[str, str]:
+def plan_for_year(year: int, rounds: int, official: int, archive: dict, expected_sprints: int = 0) -> tuple[str, str]:
     """('skip' | 'promote', why) from counts only, so the rule is testable without a database.
 
-    `archive` holds the counts of archive_races rows for the year: rows, enriched, with circuit, with laps."""
+    `archive` holds the counts of archive_races rows for the year: rows, enriched, with circuit, with laps,
+    plus optional `sprints` (distinct archive races with sprint results stored)."""
     if rounds == 0:
         return "skip", "no calendar for this season"
     if official < rounds:
         return "skip", f"not finished: {official} of {rounds} rounds have an official result"
     needs_laps = year >= LAPS_FROM_YEAR
+    archive_sprints = archive.get("sprints", 0)
     complete = (
         archive["rows"] >= rounds
         and archive["enriched"] >= archive["rows"]
         and archive["circuits"] >= archive["rows"]
         and (not needs_laps or archive["laps"] >= archive["rows"])
+        and archive_sprints >= expected_sprints
     )
     if complete:
         return "skip", f"already archived ({archive['rows']} rounds, enriched, with circuits and laps)"
-    return "promote", f"finished ({official} of {rounds} rounds official), archive has {archive['rows']} rows"
+    return "promote", f"finished ({official} of {rounds} rounds official), archive has {archive['rows']} rows ({archive_sprints}/{expected_sprints} sprints)"
 
 
-def season_counts(cur, year: int) -> tuple[int, int, dict]:
+def season_counts(cur, year: int) -> tuple[int, int, dict, int]:
     cur.execute(
-        "select count(distinct c.round), "
-        "count(distinct c.round) filter (where r.status = 'completed' and r.results_source = 'official') "
-        "from calendar c left join races r on r.year = c.year and r.round = c.round where c.year = %s",
+        "select count(distinct c.id), "
+        "count(distinct c.id) filter (where r.status = 'completed' and r.results_source = 'official') "
+        "from calendar c "
+        "left join races r on r.year = c.year and (r.id = c.id or r.round = c.round) "
+        "where c.year = %s and c.status is distinct from 'cancelled'",
         (year,),
     )
     rounds, official = cur.fetchone()
@@ -62,7 +76,24 @@ def season_counts(cur, year: int) -> tuple[int, int, dict]:
         (year,),
     )
     rows, enriched, circuits, laps = cur.fetchone()
-    return rounds, official, {"rows": rows, "enriched": enriched, "circuits": circuits, "laps": laps}
+    expected_sprints, archived_sprints = 0, 0
+    cur.execute("select to_regclass('public.sprint_results') is not null, to_regclass('public.archive_sprint_results') is not null")
+    has_live_sprints, has_archive_sprints = cur.fetchone()
+    if has_live_sprints:
+        cur.execute(
+            "select count(distinct r.id) from races r join sprint_results sr on sr.race_id = r.id "
+            "where r.year = %s and r.status = 'completed'",
+            (year,),
+        )
+        expected_sprints = cur.fetchone()[0]
+    if has_archive_sprints:
+        cur.execute(
+            "select count(distinct r.id) from archive_races r join archive_sprint_results sr on sr.archive_race_id = r.id "
+            "where r.year = %s",
+            (year,),
+        )
+        archived_sprints = cur.fetchone()[0]
+    return rounds, official, {"rows": rows, "enriched": enriched, "circuits": circuits, "laps": laps, "sprints": archived_sprints}, expected_sprints
 
 
 def candidate_years(cur, only: int | None) -> list[int]:
@@ -81,8 +112,8 @@ def main() -> int:
     todo = []
     with conn.cursor() as cur:
         for year in candidate_years(cur, only):
-            rounds, official, archive = season_counts(cur, year)
-            action, why = plan_for_year(year, rounds, official, archive)
+            rounds, official, archive, expected_sprints = season_counts(cur, year)
+            action, why = plan_for_year(year, rounds, official, archive, expected_sprints)
             print(f"{year}: {action} - {why}")
             if action == "promote":
                 todo.append(year)
@@ -90,6 +121,8 @@ def main() -> int:
 
     for year in todo:
         for step in STEPS:
+            if step == "backfill_archive_sprints.py" and year < SPRINT_FROM_YEAR:
+                continue
             command = [sys.executable, str(HERE / step)] + ([] if step == "enrich_archive_entities.py" else [str(year)])
             print(f"  {'would run' if dry_run else 'running'}: {' '.join(Path(command[1]).name.split() + command[2:])}")
             if dry_run:

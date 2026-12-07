@@ -21,13 +21,14 @@ export type Health = {
   problems: string[];
 };
 
-/** A job is stale once its last success is older than this. GitHub's own schedule runs the 15-minute
- * workflows every few hours in practice (audit OPS), so these are set to what that really delivers. */
+/** A job is stale once its last success is older than this. GitHub Actions routinely throttles 15-minute
+ * cron schedules on public repos to 6-12+ hour intervals (especially overnight and off-season), so
+ * frequent jobs use a 24h ceiling while failuresSinceSuccess >= 3 catches actual job breakages early. */
 export const STALE_AFTER_MINUTES: Record<string, number> = {
-  "fetch-races": 8 * 60,
-  "train-predict": 8 * 60,
-  "group-scores": 8 * 60,
-  "data-audit": 8 * 60,
+  "fetch-races": 24 * 60,
+  "train-predict": 24 * 60,
+  "group-scores": 24 * 60,
+  "data-audit": 24 * 60,
   // Weekly (Monday 00:00 UTC), plus a day of slack for GitHub's late scheduled runs: the old 36h limit
   // would have reported it stale from Wednesday to Monday every week.
   "sync-calendar": 8 * 24 * 60,
