@@ -110,4 +110,34 @@ assert ledgered("fetch-races")(lambda: 0)() == 0
 assert run_ledger.ERROR_CHARS <= 300
 assert len(run_ledger._error_detail(ValueError("x" * 5000))["error"]) <= 300
 
+# sentry-sdk 3.x compatibility: init() rejects removed options such as send_default_pii
+import sys
+import types
+
+sentry_calls = []
+fake_sentry = types.ModuleType("sentry_sdk")
+ALLOWED_SENTRY_OPTS = {"dsn", "traces_sample_rate", "environment"}
+def fake_init(**kwargs):
+    unknown = set(kwargs) - ALLOWED_SENTRY_OPTS
+    if unknown:
+        raise TypeError(f"Unknown option {sorted(unknown)[0]!r}")
+    sentry_calls.append(("init", kwargs))
+fake_sentry.init = fake_init
+fake_sentry.set_tag = lambda k, v: sentry_calls.append(("tag", k, v))
+fake_sentry.capture_exception = lambda exc: sentry_calls.append(("exc", str(exc)))
+fake_sentry.capture_message = lambda msg, level="error": sentry_calls.append(("msg", msg, level))
+fake_sentry.flush = lambda timeout=5: sentry_calls.append(("flush", timeout))
+
+sys.modules["sentry_sdk"] = fake_sentry
+os.environ["SENTRY_DSN"] = "https://public@example.ingest.sentry.io/1"
+try:
+    assert ledgered("fetch-races")(lambda: 2)() == 2
+    assert any(c[0] == "init" for c in sentry_calls), sentry_calls
+    assert ("tag", "pipeline_job", "fetch-races") in sentry_calls
+    assert ("msg", "pipeline job fetch-races exited 2", "error") in sentry_calls
+    assert ("flush", 5) in sentry_calls
+finally:
+    os.environ.pop("SENTRY_DSN", None)
+    sys.modules.pop("sentry_sdk", None)
+
 print("run ledger: all checks passed")

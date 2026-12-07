@@ -81,9 +81,13 @@ REVIEWED_VENUE_CHANGES: dict[tuple[int, str], dict[str, str]] = {
         "reason": "Same Yas Marina Circuit; upstream naming only. 'Yas Marina' resolves to archive circuit 'yas_marina' "
         "(alias).",
     },
-    # 2026 spanish-grand-prix (Madrid) is a genuine move to the Madring, deliberately NOT listed yet:
-    # the app maps "Madrid" to the historical Jarama circuit, a separate open issue - the warning
-    # stays until that is fixed (src/lib/circuitSlug.ts, resolveCurrentCircuitToArchiveId).
+    (2026, "spanish-grand-prix"): {
+        "location": "Madrid",
+        "previous": "Barcelona",
+        "kind": "relocation",
+        "reason": "Spanish Grand Prix moved to the Madring street circuit in Madrid from 2026 "
+        "(Jolpica circuitId 'madring'; mapped explicitly in src/lib/circuitSlug.ts so it never collides with Jarama).",
+    },
 }
 
 

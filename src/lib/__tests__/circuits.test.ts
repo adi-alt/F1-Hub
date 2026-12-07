@@ -247,6 +247,12 @@ describe("resolveCurrentCircuitToArchiveId - the 2026 Bahrain venue", () => {
   it("a Bahrain GP held at Sakhir still resolves to Bahrain International Circuit", () => {
     assert.equal(resolveCurrentCircuitToArchiveId("Sakhir", localities), "bahrain");
   });
+
+  it("the 2026+ Spanish GP in Madrid resolves to Madring rather than 1968-1981 Jarama", () => {
+    const withJarama = new Map([...localities, ["jarama", "Madrid"], ["catalunya", "Montmeló"]]);
+    assert.equal(resolveCurrentCircuitToArchiveId("Madrid", withJarama), "madring");
+    assert.equal(resolveCurrentCircuitToArchiveId("Barcelona", withJarama), "catalunya");
+  });
 });
 
 describe("buildCircuitContext: what the race page's starter questions need (Ask Apex)", () => {

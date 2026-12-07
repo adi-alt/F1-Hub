@@ -1,5 +1,6 @@
 import { Alert } from "@/components/ui/Alert";
 import { PageContainer } from "@/components/ui/PageContainer";
+import { StaleDataRouteGate } from "@/components/StaleDataRouteGate";
 import { getStaleData } from "@/lib/observability/readHealth";
 
 /** "race results and model predictions" */
@@ -17,10 +18,12 @@ export async function StaleDataNotice() {
   const oldest = Math.max(...stale.map((s) => s.ageHours));
   const labels = joinLabels(stale.map((s) => s.label));
   return (
-    <PageContainer width="wide" className="pt-3">
-      <Alert tone="warning" title="Some data may be out of date">
-        {`Updates to ${labels} are behind: the last one finished about ${oldest} hours ago. Everything shown is real, just not the newest.`}
-      </Alert>
-    </PageContainer>
+    <StaleDataRouteGate>
+      <PageContainer width="wide" className="pt-3">
+        <Alert tone="warning" title="Some data may be out of date">
+          {`Updates to ${labels} are behind: the last one finished about ${oldest} hours ago. Everything shown is real, just not the newest.`}
+        </Alert>
+      </PageContainer>
+    </StaleDataRouteGate>
   );
 }

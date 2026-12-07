@@ -255,6 +255,8 @@ class FakeSprintSession:
 
 real_get_session = fetch_races.fastf1.get_session
 try:
+    fetch_races.fastf1.get_session = lambda year, round_num, label: FakeSprintSession(["Finished", "+1 Lap", "Retired"])
+    sprint_lapped = fetch_races.fetch_sprint(2026, 12)
     fetch_races.fastf1.get_session = lambda year, round_num, label: FakeSprintSession(["Finished", "Finished", "Retired"])
     sprint = fetch_races.fetch_sprint(2026, 12)
     fetch_races.fastf1.get_session = lambda year, round_num, label: FakeSprintSession(["", "", ""])
@@ -263,6 +265,7 @@ finally:
     fetch_races.fastf1.get_session = real_get_session
 assert [r["driver"] for r in sprint] == ["RUS", "LEC"], sprint  # HUL has no classified position
 assert sprint[0]["finishGapSec"] == 0 and sprint[1]["finishGapSec"] == 2.5 and sprint[0]["points"] == 8.0
+assert sprint_lapped[1]["status"] == "lapped" and sprint_lapped[1]["finishGapSec"] is None, "lapped cars must not carry bogus winner gap"
 assert live_timing_only is None, "live timing alone is not a classification"
 
 print("fetch_sprint: all checks passed")
@@ -343,3 +346,53 @@ vegas_event = pd.Series(
 assert event_race_date(vegas_event) == datetime.date(2026, 11, 22)
 assert event_race_date({"EventDate": pd.Timestamp("2026-09-26")}) == datetime.date(2026, 9, 26)
 print("event_race_date: all checks passed")
+
+# --- backfill_official_qualifying: upgrades openf1 qualifying once Jolpica has real times -------
+class _QualiCur:
+    def __init__(self, rounds):
+        self.rounds = rounds
+        self._rows = []
+        self.sql = []
+    def execute(self, q, params=None):
+        self.sql.append(q)
+        if q.startswith("select to_regclass"):
+            self._rows = [(True,)]
+        elif q.startswith("select r.id, r.year"):
+            self._rows = self.rounds
+        elif q.startswith("select code, name, team from drivers"):
+            self._rows = [("HAM", "Lewis Hamilton", "Ferrari"), ("LAW", "Liam Lawson", "Racing Bulls")]
+        elif q.startswith("select session, driver from qualifying_results"):
+            self._rows = [("SQ", "HAM")]
+        else:
+            self._rows = []
+    def fetchall(self):
+        return self._rows
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+_saved_quali = (_fr.jolpica._get, _fr.upsert, _fr.prune)
+_upserted = []
+try:
+    def _fake_q_payload(path):
+        cars = [
+            {
+                "position": str(i),
+                "Driver": {"code": "HAM" if i == 1 else ("LAW" if i == 22 else f"D{i:02d}"), "givenName": "D", "familyName": str(i)},
+                "Constructor": {"name": "Ferrari"},
+                "Q1": "" if i == 22 else f"1:{16 + i * 0.1:06.3f}",
+            }
+            for i in range(1, 23)
+        ]
+        return {"RaceTable": {"Races": [{"season": "2026", "round": "19", "date": "2026-10-25", "QualifyingResults": cars}]}}
+
+    _fr.jolpica._get = _fake_q_payload
+    _fr.upsert = lambda cur, table, rows, keys, **kw: _upserted.append((table, rows))
+    _fr.prune = lambda *a, **kw: None
+    qcur = _QualiCur([("2026_r19_mexico-city-grand-prix", 2026, 19, _date(2026, 10, 25))])
+    assert _fr.backfill_official_qualifying(qcur, today=_date(2026, 10, 27)) == 1
+    tables = dict(_upserted)
+    assert any(r["driver"] == "LAW" and r["grid"] == 22 for r in tables["race_inputs"])
+    assert any(r["driver"] == "LAW" and r["position"] == 22 and r["source"] == "official" for r in tables["qualifying_results"])
+finally:
+    _fr.jolpica._get, _fr.upsert, _fr.prune = _saved_quali
+print("backfill_official_qualifying: all checks passed")

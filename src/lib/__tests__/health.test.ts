@@ -19,9 +19,9 @@ describe("evaluateHealth (audit R-13)", () => {
   });
 
   it("degrades when the last success is older than the job's limit", () => {
-    const h = evaluateHealth([run("fetch-races", "success", "2026-10-04T01:00:00Z")], "ok", NOW);
+    const h = evaluateHealth([run("fetch-races", "success", "2026-10-03T09:00:00Z")], "ok", NOW);
     assert.equal(h.status, "degraded");
-    assert.match(h.problems[0], /fetch-races last succeeded 11h ago \(limit 8h\)/);
+    assert.match(h.problems[0], /fetch-races last succeeded 27h ago \(limit 24h\)/);
   });
 
   it("counts consecutive failures since the last success, and degrades at three", () => {
@@ -60,11 +60,11 @@ describe("evaluateHealth (audit R-13)", () => {
 describe("staleData (audit R-52)", () => {
   it("names only user-facing jobs past their limit", () => {
     const h = evaluateHealth(
-      [run("fetch-races", "success", "2026-10-04T01:00:00Z"), run("train-predict", "success", "2026-10-04T11:00:00Z"), run("data-audit", "success", "2026-10-01T00:00:00Z")],
+      [run("fetch-races", "success", "2026-10-03T09:00:00Z"), run("train-predict", "success", "2026-10-04T11:00:00Z"), run("data-audit", "success", "2026-10-01T00:00:00Z")],
       "ok",
       NOW,
     );
-    assert.deepEqual(staleData(h), [{ job: "fetch-races", label: "race results", ageHours: 11 }]);
+    assert.deepEqual(staleData(h), [{ job: "fetch-races", label: "race results", ageHours: 27 }]);
   });
 
   it("shows nothing for failures within the limit, a database error, or no runs", () => {

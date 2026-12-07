@@ -54,7 +54,7 @@ from ergast_utils import (
 import jolpica
 from openf1_fallback import fetch_practice_openf1, fetch_qualifying_openf1, fetch_race_openf1, fetch_sprint_openf1
 from run_ledger import ledgered
-from qualifying_sessions import qualifying_result_rows, stages_for_round
+from qualifying_sessions import parse_jolpica_stages, qualifying_result_rows, stages_for_round
 from race_identity import RaceIdentityConflict, corrected_location, resolve_race_id, slugify, venue_country
 
 CACHE_DIR = Path(__file__).resolve().parent / "f1_cache"
@@ -289,6 +289,7 @@ def fetch_race(year: int, round_num: int):
                 print(f"    race: skipping {row.Abbreviation}, no classified position")
                 continue
             fastest_lap = fastest_laps.get(row.Abbreviation)
+            status = normalize_status(row.Status)
             results.append(
                 {
                     "driver": row.Abbreviation,
@@ -296,10 +297,12 @@ def fetch_race(year: int, round_num: int):
                     "team": row.TeamName,
                     "gridPosition": int(row.GridPosition) if pd.notna(row.GridPosition) else None,
                     "finishPosition": int(row.Position),
-                    "status": normalize_status(row.Status),
+                    "status": status,
                     "points": points_for(row),
-                    "finishGapSec": 0 if row.Position == 1 else (
-                        round(row.Time.total_seconds(), 3) if pd.notna(row.Time) else None
+                    # FastF1 populates row.Time on lapped cars as their lap-boundary delta rather than
+                    # a gap to the race winner; only lead-lap finishers carry a meaningful winner gap.
+                    "finishGapSec": 0 if int(row.Position) == 1 else (
+                        round(row.Time.total_seconds(), 3) if status == "finished" and pd.notna(row.Time) else None
                     ),
                     "fastestLapSec": round(fastest_lap.total_seconds(), 3) if pd.notna(fastest_lap) else None,
                     "headshotUrl": getattr(row, "HeadshotUrl", None),
@@ -438,6 +441,7 @@ def fetch_sprint(year: int, round_num: int) -> list[dict] | None:
         for row in session.results.sort_values("Position").itertuples():
             if pd.isna(row.Position):
                 continue
+            status = normalize_status(row.Status)
             rows.append(
                 {
                     "driver": row.Abbreviation,
@@ -445,9 +449,11 @@ def fetch_sprint(year: int, round_num: int) -> list[dict] | None:
                     "team": row.TeamName,
                     "gridPosition": int(row.GridPosition) if pd.notna(row.GridPosition) else None,
                     "finishPosition": int(row.Position),
-                    "status": normalize_status(row.Status),
+                    "status": status,
                     "points": points_for(row),
-                    "finishGapSec": 0 if row.Position == 1 else (round(row.Time.total_seconds(), 3) if pd.notna(row.Time) else None),
+                    "finishGapSec": 0 if int(row.Position) == 1 else (
+                        round(row.Time.total_seconds(), 3) if status == "finished" and pd.notna(row.Time) else None
+                    ),
                 }
             )
         return rows or None
@@ -1336,6 +1342,77 @@ def recheck_amended_classifications(cur, today: date | None = None, window_days:
             corrected += 1
     return corrected
 
+
+def backfill_official_qualifying(cur, today: date | None = None, window_days: int = AMENDMENT_WINDOW_DAYS) -> int:
+    """Upgrades recent completed rounds whose Grand Prix qualifying (`session = 'Q'`) is still missing or stored from
+    `openf1` once Jolpica publishes valid official qualifying stage times (e.g. post-session qualifying DSQs such as
+    2026 round 19 Lawson P8 -> P22, or delayed stage times such as 2026 round 22 Qatar). Never raises."""
+    cur.execute("select to_regclass('public.qualifying_results') is not null")
+    if not cur.fetchone()[0]:
+        return 0
+    today = today or datetime.now(timezone.utc).date()
+    force_all = os.environ.get("FORCE_ALL_ROUNDS", "").lower() == "true"
+    if force_all:
+        cur.execute(
+            "select r.id, r.year, r.round, r.race_date from races r "
+            "where r.status = 'completed' and ("
+            "  not exists (select 1 from qualifying_results q where q.race_id = r.id and q.session = 'Q') "
+            "  or exists (select 1 from qualifying_results q where q.race_id = r.id and q.session = 'Q' and q.source != 'official')"
+            ") order by r.year, r.round"
+        )
+    else:
+        cur.execute(
+            "select r.id, r.year, r.round, r.race_date from races r "
+            "where r.status = 'completed' and r.race_date between %s and %s and ("
+            "  not exists (select 1 from qualifying_results q where q.race_id = r.id and q.session = 'Q') "
+            "  or exists (select 1 from qualifying_results q where q.race_id = r.id and q.session = 'Q' and q.source != 'official')"
+            ") order by r.race_date",
+            (today - timedelta(days=window_days), today),
+        )
+    rounds = list(cur.fetchall())
+    if not rounds:
+        return 0
+    roster = load_roster(cur)
+    upgraded = 0
+    for race_id, year, round_num, race_date in rounds:
+        try:
+            payload = jolpica._get(f"{year}/{round_num}/qualifying.json")
+            q_rows = jolpica.parse_qualifying(payload, year, round_num, race_date)
+            stages = parse_jolpica_stages(payload, year, round_num, race_date)
+        except Exception as exc:
+            print(f"    quali catch-up: {race_id} not checked ({exc})")
+            continue
+        if not q_rows or not stages:
+            continue
+        pole = min((r["bestSec"] for r in q_rows if r["bestSec"] is not None), default=None)
+        input_rows = [
+            {
+                "race_id": race_id,
+                "driver": r["driver"],
+                "driver_name": roster.get(r["driver"], {}).get("name") or r["driverName"],
+                "team": normalize_team_name(r["constructor"]) if r["constructor"] else roster.get(r["driver"], {}).get("team"),
+                "grid": r["gridPosition"],
+                "qualifying_gap_sec": round(r["bestSec"] - pole, 3) if r["bestSec"] is not None and pole is not None else None,
+            }
+            for r in q_rows
+        ]
+        written = qualifying_result_rows(race_id, "Q", stages, "official", team_of=normalize_team_name, roster=roster)
+        pole_sitter = next((r["driver"] for r in input_rows if r["grid"] == 1), None)
+        with transaction(cur):
+            cur.execute("select session, driver from qualifying_results where race_id = %s and session != 'Q'", (race_id,))
+            other_sessions = list(cur.fetchall())
+            upsert(cur, "race_inputs", input_rows, ["race_id", "driver"], skip_unchanged=True)
+            prune(cur, "race_inputs", "race_id", race_id, "driver", [r["driver"] for r in input_rows])
+            upsert(cur, "qualifying_results", written, ["race_id", "session", "driver"])
+            prune(cur, "qualifying_results", "race_id", race_id, ("session", "driver"), [(r["session"], r["driver"]) for r in written] + other_sessions)
+            cur.execute(
+                "update races set pole_sitter = coalesce(%s, pole_sitter), pole_time_sec = coalesce(%s, pole_time_sec), updated_at = now() where id = %s",
+                (pole_sitter, round(pole, 3) if pole is not None else None, race_id),
+            )
+        print(f"  {race_id}: qualifying upgraded to official from Jolpica ({len(written)} cars)")
+        upgraded += 1
+    return upgraded
+
 @ledgered("fetch-races")
 
 def main():
@@ -1378,9 +1455,10 @@ def main():
             # it must not wait for a race weekend: the weekend is over by the time Jolpica has the laps.
             with conn.cursor() as cur:
                 filled = backfill_lap_positions(cur)
+                quali_upgraded = backfill_official_qualifying(cur)
                 amended = recheck_amended_classifications(cur)
             conn.close()
-            if filled or amended:
+            if filled or quali_upgraded or amended:
                 trigger_revalidation("races")
             return 0
 
@@ -1404,6 +1482,7 @@ def main():
         backfill_race_photos(cur)
         backfill_race_laps(cur)
         backfill_lap_positions(cur)
+        backfill_official_qualifying(cur)
         recheck_amended_classifications(cur)
     conn.close()
     # Busts the `races`-tagged unstable_cache entries (see src/lib/supabase/races.ts) so anyone

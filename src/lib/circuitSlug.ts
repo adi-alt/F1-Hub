@@ -21,6 +21,9 @@ export const CURRENT_SEASON_CIRCUIT_ALIASES: Record<string, string> = {
   montréal: "villeneuve",
   "monte carlo": "monaco",
   barcelona: "catalunya",
+  // 2026+ Spanish Grand Prix at the Madring street circuit (Jolpica circuitId "madring");
+  // without an explicit alias, localityMatches("Madrid", "Madrid") would collide with 1968-1981 Jarama.
+  madrid: "madring",
   spielberg: "red_bull_ring",
   silverstone: "silverstone",
   "spa-francorchamps": "spa",

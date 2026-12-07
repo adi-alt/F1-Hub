@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from ergast_utils import init_postgres, trigger_revalidation
 from ml.calibrate_probabilities import (
@@ -576,12 +576,25 @@ def process_year(conn, year: int):
             print(f"  round {round_num}: prediction frozen ({len(training_rows)} training rows)")
 
 
+# Keep checking the previous season during the first week of January so a late-December round whose
+# official classification lands across New Year still gets its simulation backfilled.
+YEAR_ROLLOVER_OVERLAP = timedelta(days=7)
+
+
+def seasons_to_predict(now: datetime) -> list[int]:
+    years = [now.year]
+    if now - datetime(now.year, 1, 1, tzinfo=timezone.utc) <= YEAR_ROLLOVER_OVERLAP:
+        years.insert(0, now.year - 1)
+    return years
+
+
 @ledgered("train-predict")
 def main():
-    year = int(sys.argv[1]) if len(sys.argv) > 1 else datetime.now().year
+    years = [int(sys.argv[1])] if len(sys.argv) > 1 else seasons_to_predict(datetime.now(timezone.utc))
     conn = init_postgres()
-    print(f"Training/predicting for {year}...")
-    process_year(conn, year)
+    for year in years:
+        print(f"Training/predicting for {year}...")
+        process_year(conn, year)
     conn.close()
     # Same reasoning as fetch_races.py's call — a frozen prediction/pole/simulation is exactly
     # the kind of change RaceRealtimeWatcher exists to surface immediately.

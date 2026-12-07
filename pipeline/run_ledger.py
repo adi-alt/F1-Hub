@@ -76,7 +76,9 @@ def _init_sentry(job: str):
     try:
         import sentry_sdk
 
-        sentry_sdk.init(dsn=dsn, send_default_pii=False, traces_sample_rate=0, environment=os.environ.get("SENTRY_ENVIRONMENT", "pipeline"))
+        # PII collection is off by default in both sentry-sdk 2.x and 3.x; sentry-sdk 3.0+ removed
+        # `send_default_pii` and raises TypeError on unknown options.
+        sentry_sdk.init(dsn=dsn, traces_sample_rate=0, environment=os.environ.get("SENTRY_ENVIRONMENT", "pipeline"))
         sentry_sdk.set_tag("pipeline_job", job)
         return sentry_sdk
     except Exception as exc:  # noqa: BLE001
